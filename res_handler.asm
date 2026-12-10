@@ -74,11 +74,14 @@ error_invalid_file_len equ $ - error_invalid_file
 error_read_failed db "[ERROR] Unable to read the requested file"
 error_read_failed_len equ $ - error_read_failed
 
-error_write db "[ERROR] Write failed", 10
-error_write_len equ $ - error_write
+error_send db "[ERROR] Failed to send the response", 10
+error_send_len equ $ - error_send
 
 timer_extended db "Timer extended", 10
 timer_extended_len equ $ - timer_extended
+
+warn_arr_out_of_bounds db "[WARNING] Sent more bytes than the header buffer capacity", 10
+warn_arr_out_of_bounds_len equ $ - warn_arr_out_of_bounds
 
 section .data
 
@@ -95,17 +98,17 @@ optval_uncork dd 0
 section .text
 
 global handle_res
-extern final_path, final_path_len, print, epoll_wait, event_loop, invalid_request, file_extension_offset, stat_buff, \
+extern final_path, print, epoll_wait, event_loop, invalid_request, file_extension_offset, stat_buff, \
 i_to_s, handle_file, conn_close, reset_timer, res_headers_buff, merge_iov, search_mime
 
 handle_res:             test dword [r13 + Client.flags], READY_FOR_RES
                         jz event_loop
 
                         test dword [r13 + Client.flags], SENDING_HEADERS
-                        jnz send_headers
+                        jnz send_headers_loop
 
                         test dword [r13 + Client.flags], SENDING_FILE
-                        jnz prep_args
+                        jnz prep_sendfile_args
 
                         lea rdi, [final_path]
                         call handle_file
@@ -176,37 +179,38 @@ continue_headers:       call merge_iov
 ;                         mov r8, 4
 ;                         syscall                                                                         ; sys_setsockopt -> sets the TCP_CORK option to 1 where level is IPPROTO_TCP(6) and optname is TCP_CORK(3)
 
-send_headers:           mov rax, 1
+send_headers_loop:      mov rax, 1
+                        mov r10, qword [r13 + Client.res_headers_sent]
                         mov rdi, qword [r13 + Client.fd]
                         mov rsi, qword [r13 + Client.res_headers_iov + Iovec.iov_base]
-                        add rsi, qword [r13 + Client.res_headers_sent]
+                        add rsi, r10
                         mov rdx, qword [r13 + Client.res_headers_iov + Iovec.iov_len]
+                        sub rdx, r10
                         syscall
                         cmp rax, 0
-                        jge sendfile
+                        jl write_error
+                        je eagain                                                       ; 0 bytes sent are treated as eagain, the socket will remain open but the timer won't be extended
 
-                        cmp rax, -11
-                        jne write_error
+                        or dword [r13 + Client.flags], DATA_SENT
+                        add r10, rax
+                        mov qword [r13 + Client.res_headers_sent], r10
+                        cmp r10, qword [r13 + Client.res_headers_iov + Iovec.iov_len]
+                        jl send_headers_loop
+                        je headers_sent
 
-                        jmp event_loop
+                        print_literal warn_arr_out_of_bounds, warn_arr_out_of_bounds_len
+                        jmp headers_sent
 
-write_error:            print_literal error_write, error_write_len
-                        mov rdi, r13
-                        call conn_close
-                        jmp file_cls
+write_error:            cmp rax, -11
+                        je eagain
 
-sendfile:               or dword [r13 + Client.flags], %eval(SENDING_FILE | DATA_SENT)
-                        add rax, qword [r13 + Client.res_headers_sent]
-                        mov qword [r13 + Client.res_headers_sent], rax
-                        cmp rax, qword [r13 + Client.res_headers_iov + Iovec.iov_len]
-                        jge prep_args
+                        jmp res_error
 
-                        call reset_timer
-                        jmp event_loop
+headers_sent:           and dword [r13 + Client.flags], ~SENDING_HEADERS
+                        or dword [r13 + Client.flags], SENDING_FILE
 
 
-prep_args:              and qword [r13 + Client.flags], ~SENDING_HEADERS
-                        mov rdi, qword [r13 + Client.fd]
+prep_sendfile_args:     mov rdi, qword [r13 + Client.fd]
                         mov r10, qword [stat_buff + Stat.st_size]
                         mov rsi, qword [r13 + Client.req_file_fd]
                         lea rdx, [r13 + Client.res_file_sent]
@@ -215,19 +219,21 @@ sendfile_loop:          mov rax, 40
                         syscall                                 ; sys_sendfile -> sends r10 bytes from one file to another, starting at rdx
                         cmp rax, 0
                         jl sendfile_error
-                        je file_cls
+                        je res_sent
                         
                         or dword [r13 + Client.flags], DATA_SENT
                         jmp sendfile_loop
 
 sendfile_error:         cmp rax, -11
-                        jne file_cls
-                        
-                        test dword [r13 + Client.flags], DATA_SENT
+                        je eagain
+
+                        jmp res_error
+
+eagain:                 test dword [r13 + Client.flags], DATA_SENT
                         jz event_loop
 
                         call reset_timer
-                        xor dword [r13 + Client.flags], DATA_SENT
+                        and dword [r13 + Client.flags], ~DATA_SENT
                         jmp event_loop
 
 ; uncork:                 mov rax, 54
@@ -237,12 +243,9 @@ sendfile_error:         cmp rax, -11
 ;                         mov r8, 4
 ;                         syscall
 
-file_cls:               mov rax, 3
-                        mov rdi, qword [r13 + Client.req_file_fd]
-                        syscall
-
 res_sent:               mov rdi, r13
                         call conn_close
+                        close_file
 
                         jmp event_loop
 
@@ -252,4 +255,12 @@ error_404:              mov rax, 1
                         mov rdx, qword [not_found_iov + Iovec.iov_len]
                         syscall
 
-                        jmp res_sent
+                        mov rdi, r13
+                        call conn_close
+                        jmp event_loop
+
+res_error:              print_literal error_send, error_send_len
+                        mov rdi, r13
+                        call conn_close
+                        close_file
+                        jmp event_loop

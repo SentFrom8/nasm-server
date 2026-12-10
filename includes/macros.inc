@@ -56,6 +56,12 @@
                         jmp %1
 %endmacro
 
+%macro close_file 0
+                        mov rax, 3
+                        mov rdi, qword [r13 + Client.req_file_fd]
+                        syscall
+%endmacro
+
 ; This part allows for conversion of a 64 bit register to a 32 bit one when passed as an argument to a macro
 ; This is the only way I found that works
 %define reg32_rax eax

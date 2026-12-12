@@ -67,28 +67,29 @@ section .text
 global _start
 extern merge_iov
 
-_start:         lea rdi, [final_buff_iovec]
-                lea rsi, [s1_iovec]
-                call merge_iov
+_start:
+    lea rdi, [final_buff_iovec]
+    lea rsi, [s1_iovec]
+    call merge_iov
 
-                lea rdi, [final_buff_iovec]
-                lea rsi, [space_iovec]
-                call merge_iov
+    lea rdi, [final_buff_iovec]
+    lea rsi, [space_iovec]
+    call merge_iov
 
-                lea rdi, [final_buff_iovec]
-                lea rsi, [s2_iovec]
-                call merge_iov
+    lea rdi, [final_buff_iovec]
+    lea rsi, [s2_iovec]
+    call merge_iov
 
-                lea rdi, [final_buff_iovec]
-                lea rsi, [newline_double_iovec]
-                call merge_iov
+    lea rdi, [final_buff_iovec]
+    lea rsi, [newline_double_iovec]
+    call merge_iov
 
-                lea rdi, [final_buff_iovec]
-                lea rsi, [s3_iovec]
-                call merge_iov
+    lea rdi, [final_buff_iovec]
+    lea rsi, [s3_iovec]
+    call merge_iov
 
-                print_iovec final_buff_iovec
+    print_iovec final_buff_iovec
 
-                mov rax, 60
-                mov rdi, 0
-                syscall
+    mov rax, 60
+    mov rdi, 0
+    syscall

@@ -7,11 +7,13 @@ section .text
 
 global handler, restorer
 
-handler:    print_literal ran, ran_len
+handler:
+    print_literal ran, ran_len
 
-            mov rax, 60
-            mov rdi, 123
-            syscall
+    mov rax, 60
+    mov rdi, 123
+    syscall
 
-restorer:   mov rax, 15
-            syscall
+restorer:
+    mov rax, 15
+    syscall

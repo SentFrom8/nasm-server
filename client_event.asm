@@ -17,26 +17,31 @@ section .text
 global client_event
 extern listener_fd, event_loop, conn_close, handle_req, handle_res
 
-client_event:                   test dword [r13 + Client.flags], SOCKET_CLOSED
-                                jnz event_loop
-                                test r14d, EPOLLERR
-                                jz client_hup
-                                print_literal error_client_epoll, error_client_epoll_len
-                                jmp client_error
+client_event:
+    test dword [r13 + Client.flags], SOCKET_CLOSED
+    jnz event_loop
+    test r14d, EPOLLERR
+    jz client_hup
+    print_literal error_client_epoll, error_client_epoll_len
+    jmp client_error
 
-client_hup:                     test r14d, EPOLLHUP
-                                jnz print_hup
-                                test r14d, EPOLLRDHUP
-                                jnz print_hup
+client_hup:
+    test r14d, EPOLLHUP
+    jnz print_hup
+    test r14d, EPOLLRDHUP
+    jnz print_hup
 
-client_read_write:              test r14d, EPOLLIN
-                                jnz handle_req
+client_read_write:
+    test r14d, EPOLLIN
+    jnz handle_req
 
-                                test r14d, EPOLLOUT
-                                jnz handle_res
+    test r14d, EPOLLOUT
+    jnz handle_res
 
-print_hup:                      print_literal client_epollhup, client_epollhup_len
+print_hup:
+    print_literal client_epollhup, client_epollhup_len
 
-client_error:                   mov rdi, r13
-                                call conn_close
-                                jmp event_loop
+client_error:
+    mov rdi, r13
+    call conn_close
+    jmp event_loop

@@ -46,117 +46,81 @@ extern parsed_headers, conn_close
 
 %include "macros.inc"
 
-parse_route:            xor rsi, rsi
-                        xor r10, r10
-                        xor rsi, rsi
-                        mov r8, qword [parsed_headers + Headers.path + Iovec.iov_base]
-                        mov r9, qword [parsed_headers + Headers.path + Iovec.iov_len]
+parse_route:
+    xor rsi, rsi
+    xor r10, r10
+    xor rsi, rsi
+    mov r8, qword [parsed_headers + Headers.path + Iovec.iov_base]
+    mov r9, qword [parsed_headers + Headers.path + Iovec.iov_len]
 
-first_pass_loop:        cmp rsi, r9
-                        jge parse_finished
+first_pass_loop:
+    cmp rsi, r9
+    jge parse_finished
 
-                        mov al, byte [r8 + rsi]
-                        cmp al, 0x25
-                        jne validate_char
+    mov al, byte [r8 + rsi]
+    cmp al, 0x25
+    jne validate_char
 
-decode_percent:         add rsi, 2
-                        cmp rsi, r9
-                        jge invalid_route
+decode_percent:
+    add rsi, 2
+    cmp rsi, r9
+    jge invalid_route
 
-                        xor rdx, rdx
-                        mov dl, byte [r8 + rsi - 1]
+    xor rdx, rdx
+    mov dl, byte [r8 + rsi - 1]
 
-hex_decode_first:       hex_char_to_num get_first_digit, invalid_route
+hex_decode_first:
+    hex_char_to_num get_first_digit, invalid_route
 
-get_first_digit:        shl dl, 4
-                        add al, dl
+get_first_digit:
+    shl dl, 4
+    add al, dl
 
-                        mov dl, byte [r8 + rsi]
-hex_decode_second:      hex_char_to_num add_last_digit, invalid_route
+    mov dl, byte [r8 + rsi]
 
-add_last_digit:         add al, dl
+hex_decode_second:
+    hex_char_to_num add_last_digit, invalid_route
 
-validate_char:          lea rdi, [valid_route_chars]
-                        mov rcx, valid_chars_len
-                        repne scasb
-                        jne invalid_route
+add_last_digit:
+    add al, dl
 
-                        cmp al, 46
-                        jne move_to_final_buff
+validate_char:
+    lea rdi, [valid_route_chars]
+    mov rcx, valid_chars_len
+    repne scasb
+    jne invalid_route
 
-                        mov qword [file_extension_offset], r10
+    cmp al, 46
+    jne move_to_final_buff
 
-move_to_final_buff:     mov byte [final_path + r10], al
-                        inc rsi
-                        inc r10
-                        jmp first_pass_loop
+    mov qword [file_extension_offset], r10
 
-; second_pass:            xor rbx, rbx
-;                         xor rax, rax
-;                         xor rdx, rdx
-
-; second_pass_loop:       cmp rbx, r10
-;                         jge parse_finished
-;                         mov ah, al
-;                         mov al, byte [parsed_path + rbx]
-;                         lea rdi, [valid_route_chars]
-;                         mov rcx, valid_chars_len
-;                         repne scasb
-
-;                         jne invalid_route
-
-; period_check:           cmp al, 46
-;                         je handle_period
-
-; slash_check:            cmp al, 47
-;                         je handle_slash
-
-;                         jmp move_to_final_buff
-
-; handle_period:          cmp al, ah
-; ;                        je finalize_path
-;                         je invalid_route
-
-;                         mov qword [file_extension_offset], rdx
-
-;                         jmp move_to_final_buff
+move_to_final_buff:
+    mov byte [final_path + r10], al
+    inc rsi
+    inc r10
+    jmp first_pass_loop
 
 
-; handle_slash:           cmp al, ah
-;                         jne move_to_final_buff
+parse_finished:
+    mov byte [final_path + r10], 0
+    mov qword [final_path_len], r10
+    ret
 
-;                         inc rbx
-;                         jmp second_pass_loop
-
-; move_to_final_buff:     mov byte [final_path + rdx], al
-;                         inc rbx
-;                         inc rdx
-;                         jmp second_pass_loop
-
-;                         ; mov dh, 1
-;                         ; sub rax, 2
-;                         ; mov qword [file_extension_offset], rax
-;                         ; add rax, 2
-;                         ; jmp write_to_buff
-
-parse_finished:         mov byte [final_path + r10], 0
-                        mov qword [final_path_len], r10
-                        ret
-
-invalid_route:          lea rax, [error_invalid_route]
-                        mov qword [invalid_route_iovec + Iovec.iov_base], rax
-                        mov rax, error_invalid_route_len
-                        mov qword [invalid_route_iovec + Iovec.iov_len], rax
-                        mov rax, qword [parsed_headers + Headers.path + Iovec.iov_base]
-                        mov qword [invalid_route_iovec + Iovec_size + Iovec.iov_base], rax
-                        mov rax, qword [parsed_headers + Headers.path + Iovec.iov_len]
-                        mov qword [invalid_route_iovec + Iovec_size + Iovec.iov_len], rax
-                        mov rax, 20
-                        mov rdi, 1
-                        lea rsi, [invalid_route_iovec]
-                        mov rdx, 16
-                        syscall
-                        mov rdi, r13
-                        call conn_close
-                        ret
-                        
+invalid_route:
+    lea rax, [error_invalid_route]
+    mov qword [invalid_route_iovec + Iovec.iov_base], rax
+    mov rax, error_invalid_route_len
+    mov qword [invalid_route_iovec + Iovec.iov_len], rax
+    mov rax, qword [parsed_headers + Headers.path + Iovec.iov_base]
+    mov qword [invalid_route_iovec + Iovec_size + Iovec.iov_base], rax
+    mov rax, qword [parsed_headers + Headers.path + Iovec.iov_len]
+    mov qword [invalid_route_iovec + Iovec_size + Iovec.iov_len], rax
+    mov rax, 20
+    mov rdi, 1
+    lea rsi, [invalid_route_iovec]
+    mov rdx, 16
+    syscall
+    mov rdi, r13
+    call conn_close
+    ret

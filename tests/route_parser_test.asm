@@ -10,14 +10,17 @@ section .text
 global _start, path_buff, path_len, exit
 extern parse_route, final_path, final_path_len
 
-_start:             jmp parse_route
+_start:
+    jmp parse_route
 
-print_result:       mov rax, 1
-                    mov rdi, 1
-                    lea rsi, [final_path]
-                    mov rdx, final_path_len
-                    syscall
+print_result:
+    mov rax, 1
+    mov rdi, 1
+    lea rsi, [final_path]
+    mov rdx, final_path_len
+    syscall
 
-exit:               mov rax, 60
-                    mov rdi, 0
-                    syscall
+exit:
+    mov rax, 60
+    mov rdi, 0
+    syscall

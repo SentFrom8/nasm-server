@@ -101,166 +101,167 @@ global handle_res
 extern final_path, print, epoll_wait, event_loop, invalid_request, file_extension_offset, stat_buff, \
 i_to_s, handle_file, conn_close, reset_timer, res_headers_buff, merge_iov, search_mime
 
-handle_res:             test dword [r13 + Client.flags], READY_FOR_RES
-                        jz event_loop
+handle_res:
+    test dword [r13 + Client.flags], READY_FOR_RES
+    jz event_loop
 
-                        test dword [r13 + Client.flags], SENDING_HEADERS
-                        jnz send_headers_loop
+    test dword [r13 + Client.flags], SENDING_HEADERS
+    jnz send_headers_loop
 
-                        test dword [r13 + Client.flags], SENDING_FILE
-                        jnz prep_sendfile_args
+    test dword [r13 + Client.flags], SENDING_FILE
+    jnz prep_sendfile_args
 
-                        lea rdi, [final_path]
-                        call handle_file
-                        cmp rax, 0
-                        jl error_404
-                        mov qword [r13 + Client.req_file_fd], rax
+    lea rdi, [final_path]
+    call handle_file
+    cmp rax, 0
+    jl error_404
+    mov qword [r13 + Client.req_file_fd], rax
 
-                        test dword [r13 + Client.flags], REQUESTING_INDEX
-                        jnz file_size_str
-
-
-mime_lookup:            call search_mime
-                        cmp rax, -1
-                        je invalid_request
-
-                        mov qword [mime_type], rax
-
-file_size_str:          mov edi, dword [stat_buff + Stat.st_size]
-                        lea rsi, [file_size_str_buff]
-                        mov qword [file_size_iov + Iovec.iov_base], rsi                                                               ; any previous value must be cleared
-                        lea rsi, [file_size_iov]
-                        call i_to_s
-
-build_headers:          lea rdi, [r13 + Client.res_headers_iov]
-                        lea rsi, [headers_beginning_iov]
-                        call merge_iov
-
-                        lea rdi, [r13 + Client.res_headers_iov]
-
-                        test dword [r13 + Client.flags], REQUESTING_INDEX
-                        jz use_found_mime_type
-
-                        lea rsi, [index_content_type_iov]
-                        jmp continue_headers
-
-use_found_mime_type:    mov rsi, qword [mime_type]
-                        lea rsi, [rsi + Extension_link.content_type]
-
-continue_headers:       call merge_iov
-
-                        lea rdi, [r13 + Client.res_headers_iov]
-                        lea rsi, [newline_iov]
-                        call merge_iov
-
-                        lea rdi, [r13 + Client.res_headers_iov]
-                        lea rsi, [content_length_iov]
-                        call merge_iov
-
-                        lea rdi, [r13 + Client.res_headers_iov]
-                        lea rsi, [file_size_iov]
-                        call merge_iov
-
-                        lea rdi, [r13 + Client.res_headers_iov]
-                        lea rsi, [newline_iov]
-                        call merge_iov
-
-                        lea rdi, [r13 + Client.res_headers_iov]
-                        lea rsi, [newline_iov]
-                        call merge_iov
-
-                        or dword [r13 + Client.flags], SENDING_HEADERS
-
-; cork:                   mov rax, 54
-;                         mov rdi, qword [r13 + Client.fd]
-;                         mov rsi, IPPROTO_TCP
-;                         mov rdx, TCP_CORK
-;                         lea r10, [optval_cork]
-;                         mov r8, 4
-;                         syscall                                                                         ; sys_setsockopt -> sets the TCP_CORK option to 1 where level is IPPROTO_TCP(6) and optname is TCP_CORK(3)
-
-send_headers_loop:      mov rax, 1
-                        mov r10, qword [r13 + Client.res_headers_sent]
-                        mov rdi, qword [r13 + Client.fd]
-                        mov rsi, qword [r13 + Client.res_headers_iov + Iovec.iov_base]
-                        add rsi, r10
-                        mov rdx, qword [r13 + Client.res_headers_iov + Iovec.iov_len]
-                        sub rdx, r10
-                        syscall
-                        cmp rax, 0
-                        jl write_error
-                        je eagain                                                       ; 0 bytes sent are treated as eagain, the socket will remain open but the timer won't be extended
-
-                        or dword [r13 + Client.flags], DATA_SENT
-                        add r10, rax
-                        mov qword [r13 + Client.res_headers_sent], r10
-                        cmp r10, qword [r13 + Client.res_headers_iov + Iovec.iov_len]
-                        jl send_headers_loop
-                        je headers_sent
-
-                        print_literal warn_arr_out_of_bounds, warn_arr_out_of_bounds_len
-                        jmp headers_sent
-
-write_error:            cmp rax, -11
-                        je eagain
-
-                        jmp res_error
-
-headers_sent:           and dword [r13 + Client.flags], ~SENDING_HEADERS
-                        or dword [r13 + Client.flags], SENDING_FILE
+    test dword [r13 + Client.flags], REQUESTING_INDEX
+    jnz file_size_str
 
 
-prep_sendfile_args:     mov rdi, qword [r13 + Client.fd]
-                        mov r10, qword [stat_buff + Stat.st_size]
-                        mov rsi, qword [r13 + Client.req_file_fd]
-                        lea rdx, [r13 + Client.res_file_sent]
+mime_lookup:
+    call search_mime
+    cmp rax, -1
+    je invalid_request
 
-sendfile_loop:          mov rax, 40
-                        syscall                                 ; sys_sendfile -> sends r10 bytes from one file to another, starting at rdx
-                        cmp rax, 0
-                        jl sendfile_error
-                        je res_sent
+    mov qword [mime_type], rax
+
+file_size_str:
+    mov edi, dword [stat_buff + Stat.st_size]
+    lea rsi, [file_size_str_buff]
+    mov qword [file_size_iov + Iovec.iov_base], rsi                                                               ; any previous value must be cleared
+    lea rsi, [file_size_iov]
+    call i_to_s
+
+build_headers:
+    lea rdi, [r13 + Client.res_headers_iov]
+    lea rsi, [headers_beginning_iov]
+    call merge_iov
+
+    lea rdi, [r13 + Client.res_headers_iov]
+
+    test dword [r13 + Client.flags], REQUESTING_INDEX
+    jz use_found_mime_type
+
+    lea rsi, [index_content_type_iov]
+    jmp continue_headers
+
+use_found_mime_type:
+    mov rsi, qword [mime_type]
+    lea rsi, [rsi + Extension_link.content_type]
+
+continue_headers:
+    call merge_iov
+
+    lea rdi, [r13 + Client.res_headers_iov]
+    lea rsi, [newline_iov]
+    call merge_iov
+
+    lea rdi, [r13 + Client.res_headers_iov]
+    lea rsi, [content_length_iov]
+    call merge_iov
+
+    lea rdi, [r13 + Client.res_headers_iov]
+    lea rsi, [file_size_iov]
+    call merge_iov
+
+    lea rdi, [r13 + Client.res_headers_iov]
+    lea rsi, [newline_iov]
+    call merge_iov
+
+    lea rdi, [r13 + Client.res_headers_iov]
+    lea rsi, [newline_iov]
+    call merge_iov
+
+    or dword [r13 + Client.flags], SENDING_HEADERS
+
+send_headers_loop:
+    mov rax, 1
+    mov r10, qword [r13 + Client.res_headers_sent]
+    mov rdi, qword [r13 + Client.fd]
+    mov rsi, qword [r13 + Client.res_headers_iov + Iovec.iov_base]
+    add rsi, r10
+    mov rdx, qword [r13 + Client.res_headers_iov + Iovec.iov_len]
+    sub rdx, r10
+    syscall
+    cmp rax, 0
+    jl write_error
+    je eagain                                                       ; 0 bytes sent are treated as eagain, the socket will remain open but the timer won't be extended
+
+    or dword [r13 + Client.flags], DATA_SENT
+    add r10, rax
+    mov qword [r13 + Client.res_headers_sent], r10
+    cmp r10, qword [r13 + Client.res_headers_iov + Iovec.iov_len]
+    jl send_headers_loop
+    je headers_sent
+
+    print_literal warn_arr_out_of_bounds, warn_arr_out_of_bounds_len
+    jmp headers_sent
+
+write_error:
+    cmp rax, -11
+    je eagain
+
+    jmp res_error
+
+headers_sent:
+    and dword [r13 + Client.flags], ~SENDING_HEADERS
+    or dword [r13 + Client.flags], SENDING_FILE
+
+
+prep_sendfile_args:
+    mov rdi, qword [r13 + Client.fd]
+    mov r10, qword [stat_buff + Stat.st_size]
+    mov rsi, qword [r13 + Client.req_file_fd]
+    lea rdx, [r13 + Client.res_file_sent]
+
+sendfile_loop:
+    mov rax, 40
+    syscall                                 ; sys_sendfile -> sends r10 bytes from one file to another, starting at rdx
+    cmp rax, 0
+    jl sendfile_error
+    je res_sent
                         
-                        or dword [r13 + Client.flags], DATA_SENT
-                        jmp sendfile_loop
+    or dword [r13 + Client.flags], DATA_SENT
+    jmp sendfile_loop
 
-sendfile_error:         cmp rax, -11
-                        je eagain
+sendfile_error:
+    cmp rax, -11
+    je eagain
 
-                        jmp res_error
+    jmp res_error
 
-eagain:                 test dword [r13 + Client.flags], DATA_SENT
-                        jz event_loop
+eagain:
+    test dword [r13 + Client.flags], DATA_SENT
+    jz event_loop
 
-                        call reset_timer
-                        and dword [r13 + Client.flags], ~DATA_SENT
-                        jmp event_loop
+    call reset_timer
+    and dword [r13 + Client.flags], ~DATA_SENT
+    jmp event_loop
 
-; uncork:                 mov rax, 54
-;                         mov rsi, IPPROTO_TCP
-;                         mov rdx, TCP_CORK
-;                         lea r10, [optval_uncork]
-;                         mov r8, 4
-;                         syscall
+res_sent:
+    mov rdi, r13
+    call conn_close
+    close_file
 
-res_sent:               mov rdi, r13
-                        call conn_close
-                        close_file
+    jmp event_loop
 
-                        jmp event_loop
+error_404:
+    mov rax, 1
+    mov rdi, qword [r13 + Client.fd]
+    mov rsi, qword [not_found_iov + Iovec.iov_base]
+    mov rdx, qword [not_found_iov + Iovec.iov_len]
+    syscall
 
-error_404:              mov rax, 1
-                        mov rdi, qword [r13 + Client.fd]
-                        mov rsi, qword [not_found_iov + Iovec.iov_base]
-                        mov rdx, qword [not_found_iov + Iovec.iov_len]
-                        syscall
+    mov rdi, r13
+    call conn_close
+    jmp event_loop
 
-                        mov rdi, r13
-                        call conn_close
-                        jmp event_loop
-
-res_error:              print_literal error_send, error_send_len
-                        mov rdi, r13
-                        call conn_close
-                        close_file
-                        jmp event_loop
+res_error:
+    print_literal error_send, error_send_len
+    mov rdi, r13
+    call conn_close
+    close_file
+    jmp event_loop
